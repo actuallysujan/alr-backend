@@ -1,26 +1,31 @@
 const express = require('express');
-const fs = require('fs');
 const path = require('path');
 const { pool } = require('../config/db');
 const upload = require('../middleware/upload');
 
 const router = express.Router();
 
+const SELECT_COLUMNS =
+  'id, title, image_name, image_path, mime_type, redirect_url, is_active, created_at';
+
 const formatAd = (req, row) => {
-  const baseUrl = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(/\/$/, '');
+  const baseUrl = (process.env.BASE_URL || `${req.protocol}://${req.get('host')}`).replace(
+    /\/$/,
+    ''
+  );
+  const imagePath = `/api/ads/${row.id}/image`;
   return {
     id: row.id,
     title: row.title,
     image_name: row.image_name,
-    image_path: row.image_path,
-    image_url: `${baseUrl}${row.image_path}`,
+    image_url: `${baseUrl}${imagePath}`,
     redirect_url: row.redirect_url,
     is_active: row.is_active,
     created_at: row.created_at,
   };
 };
 
-// 1. POST /api/ads - Upload and store an ad image in backend + PostgreSQL
+// 1. POST /api/ads - Upload and store ad image directly in PostgreSQL (Render-safe)
 router.post('/', upload.single('image'), async (req, res) => {
   try {
     if (!req.file) {
@@ -33,22 +38,32 @@ router.post('/', upload.single('image'), async (req, res) => {
     const body = req.body || {};
     const title = body.title || null;
     const redirectUrl = body.redirect_url || null;
-    const isActive = body.is_active === undefined ? true : body.is_active === 'true' || body.is_active === true;
+    const isActive =
+      body.is_active === undefined
+        ? true
+        : body.is_active === 'true' || body.is_active === true;
     const singleActive = body.single_active === 'true' || body.single_active === true;
 
-    const imageName = req.file.filename;
-    const imagePath = `/uploads/${imageName}`;
+    const ext = path.extname(req.file.originalname).toLowerCase() || '.png';
+    const imageName = `ad-${Date.now()}${ext}`;
 
-    // Optional: deactivate previous ads if only 1 active post-login ad is desired
     if (singleActive && isActive) {
       await pool.query('UPDATE ads SET is_active = FALSE WHERE is_active = TRUE');
     }
 
     const result = await pool.query(
-      `INSERT INTO ads (title, image_name, image_path, redirect_url, is_active)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING *`,
-      [title, imageName, imagePath, redirectUrl, isActive]
+      `INSERT INTO ads (title, image_name, image_path, mime_type, image_data, redirect_url, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING ${SELECT_COLUMNS}`,
+      [
+        title,
+        imageName,
+        `/uploads/${imageName}`,
+        req.file.mimetype,
+        req.file.buffer,
+        redirectUrl,
+        isActive,
+      ]
     );
 
     return res.status(201).json({
@@ -66,19 +81,19 @@ router.post('/', upload.single('image'), async (req, res) => {
   }
 });
 
-// 2. GET /api/ads/active - Fetch active ad image(s) to show on frontend after login
+// 2. GET /api/ads/active - Fetch active ad image(s) to show on Flutter after login
 router.get('/active', async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT * FROM ads WHERE is_active = TRUE ORDER BY created_at DESC'
+      `SELECT ${SELECT_COLUMNS} FROM ads WHERE is_active = TRUE ORDER BY created_at DESC`
     );
 
     const ads = result.rows.map((row) => formatAd(req, row));
 
     return res.status(200).json({
       success: true,
-      ad: ads[0] || null, // Latest active ad (ideal for a single post-login popup/banner)
-      ads,                // All active ads (in case frontend displays multiple/carousel)
+      ad: ads[0] || null,
+      ads,
     });
   } catch (error) {
     console.error('Error fetching active ads:', error);
@@ -90,10 +105,39 @@ router.get('/active', async (req, res) => {
   }
 });
 
-// 3. GET /api/ads - List all ads (active + inactive) for admin/management
+// 3. GET /api/ads/:id/image - Serve raw image binary directly from PostgreSQL
+router.get('/:id/image', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await pool.query(
+      'SELECT image_data, mime_type FROM ads WHERE id = $1',
+      [id]
+    );
+
+    if (result.rowCount === 0 || !result.rows[0].image_data) {
+      return res.status(404).json({ success: false, message: 'Ad image not found.' });
+    }
+
+    const { image_data, mime_type } = result.rows[0];
+    res.setHeader('Content-Type', mime_type || 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.send(image_data);
+  } catch (error) {
+    console.error('Error serving ad image:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load ad image.',
+      error: error.message,
+    });
+  }
+});
+
+// 4. GET /api/ads - List all ads (active + inactive)
 router.get('/', async (req, res) => {
   try {
-    const result = await pool.query('SELECT * FROM ads ORDER BY created_at DESC');
+    const result = await pool.query(
+      `SELECT ${SELECT_COLUMNS} FROM ads ORDER BY created_at DESC`
+    );
     const ads = result.rows.map((row) => formatAd(req, row));
 
     return res.status(200).json({
@@ -111,7 +155,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-// 4. PATCH /api/ads/:id/status - Toggle or set ad active/inactive status
+// 5. PATCH /api/ads/:id/status - Toggle or set ad active/inactive status
 router.patch('/:id/status', async (req, res) => {
   try {
     const { id } = req.params;
@@ -120,12 +164,12 @@ router.patch('/:id/status', async (req, res) => {
     let result;
     if (typeof body.is_active === 'boolean') {
       result = await pool.query(
-        'UPDATE ads SET is_active = $1 WHERE id = $2 RETURNING *',
+        `UPDATE ads SET is_active = $1 WHERE id = $2 RETURNING ${SELECT_COLUMNS}`,
         [body.is_active, id]
       );
     } else {
       result = await pool.query(
-        'UPDATE ads SET is_active = NOT is_active WHERE id = $1 RETURNING *',
+        `UPDATE ads SET is_active = NOT is_active WHERE id = $1 RETURNING ${SELECT_COLUMNS}`,
         [id]
       );
     }
@@ -149,20 +193,14 @@ router.patch('/:id/status', async (req, res) => {
   }
 });
 
-// 5. DELETE /api/ads/:id - Delete an ad from PostgreSQL and remove its image file
+// 6. DELETE /api/ads/:id - Delete an ad from PostgreSQL
 router.delete('/:id', async (req, res) => {
   try {
     const { id } = req.params;
-    const result = await pool.query('DELETE FROM ads WHERE id = $1 RETURNING *', [id]);
+    const result = await pool.query('DELETE FROM ads WHERE id = $1 RETURNING id', [id]);
 
     if (result.rowCount === 0) {
       return res.status(404).json({ success: false, message: 'Ad not found.' });
-    }
-
-    const deletedAd = result.rows[0];
-    const filePath = path.join(__dirname, '..', 'uploads', deletedAd.image_name);
-    if (fs.existsSync(filePath)) {
-      fs.unlinkSync(filePath);
     }
 
     return res.status(200).json({
