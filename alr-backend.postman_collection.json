@@ -1,0 +1,154 @@
+{
+  "info": {
+    "_postman_id": "9f8b7c6d-5e4a-4b3c-8d2e-1f0a9b8c7d6e",
+    "name": "ALR Ad Image Backend (Prod)",
+    "description": "Postman collection for uploading post-login ad images and fetching active ads from https://alr-backend.onrender.com",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://alr-backend.onrender.com",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Upload Ad Image (Store in Backend)",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "body": {
+          "mode": "formdata",
+          "formdata": [
+            {
+              "key": "image",
+              "description": "Select the ad image file (JPG, PNG, WEBP, GIF - max 5MB)",
+              "type": "file",
+              "src": []
+            },
+            {
+              "key": "title",
+              "value": "Welcome Offer",
+              "description": "Optional title for the ad",
+              "type": "text"
+            },
+            {
+              "key": "redirect_url",
+              "value": "https://example.com",
+              "description": "Optional URL when user taps the ad in Flutter",
+              "type": "text"
+            },
+            {
+              "key": "single_active",
+              "value": "true",
+              "description": "Set 'true' so previous ads are deactivated and only this new ad shows after login",
+              "type": "text"
+            }
+          ]
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/ads",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "ads"
+          ]
+        },
+        "description": "Uploads a new ad image and stores it in PostgreSQL. With single_active=true, any older active ad is automatically disabled."
+      },
+      "response": []
+    },
+    {
+      "name": "2. Get Active Ad (Call in Flutter After Login)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/ads/active",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "ads",
+            "active"
+          ]
+        },
+        "description": "Returns the currently active ad with a direct HTTPS image_url to display in Flutter after login."
+      },
+      "response": []
+    },
+    {
+      "name": "3. List All Ads (Optional)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/ads",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "ads"
+          ]
+        },
+        "description": "Lists all uploaded ads (both active and inactive)."
+      },
+      "response": []
+    },
+    {
+      "name": "4. Toggle Ad Active/Inactive (Optional)",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"is_active\": false\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/api/ads/1/status",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "ads",
+            "1",
+            "status"
+          ]
+        },
+        "description": "Turn an ad off (is_active: false) or on (is_active: true) by replacing '1' in the URL with the ad ID."
+      },
+      "response": []
+    },
+    {
+      "name": "5. Delete Ad by ID (Optional)",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/api/ads/1",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "ads",
+            "1"
+          ]
+        },
+        "description": "Permanently deletes an ad by replacing '1' in the URL with the ad ID."
+      },
+      "response": []
+    }
+  ]
+}
